@@ -1,0 +1,47 @@
+# ---------------------------------------------------------------------------
+# Dabble Analytics Platform — repository-root ignore rules
+# ---------------------------------------------------------------------------
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Environment / secrets (keep the .example templates)
+.env
+.env.*
+!.env.example
+
+# Logs
+logs/*.log
+logs/*.zip
+
+# Tooling caches
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Node / frontend (future milestones)
+node_modules/
+frontend/.next/
+frontend/dist/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+*.swp
+.idea/
+.vscode/
+
+# Claude Code local (machine-specific) settings
+.claude/settings.local.json

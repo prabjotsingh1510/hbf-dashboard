@@ -1,0 +1,63 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "dabble-analytics-backend"
+version = "0.1.0"
+description = "Internal analytics & executive reporting backend for Dabble (backend foundation)."
+requires-python = ">=3.12"
+license = { text = "Proprietary" }
+
+# Runtime dependencies (Milestone 2 tech stack).
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.30",
+    "sqlalchemy>=2.0",
+    "alembic>=1.13",
+    "pydantic>=2.7",
+    "pydantic-settings>=2.3",
+    "python-dotenv>=1.0",
+    "loguru>=0.7",
+    "httpx>=0.27",
+    "jinja2>=3.1",
+    "psycopg[binary]>=3.1",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "ruff>=0.5",
+    "mypy>=1.10",
+]
+
+[tool.setuptools.packages.find]
+include = ["app*"]
+
+# ------------------------------------------------------------------------------------------------
+# Tooling
+# ------------------------------------------------------------------------------------------------
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+
+[tool.ruff.lint]
+# pycodestyle (E/W), pyflakes (F), isort (I), pyupgrade (UP), bugbear (B).
+select = ["E", "W", "F", "I", "UP", "B"]
+
+[tool.ruff.lint.per-file-ignores]
+# Alembic-generated migrations follow Alembic's own formatting (long op.* lines).
+"app/db/migrations/versions/*" = ["E501", "W291"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+plugins = ["pydantic.mypy"]
+# Third-party libraries without bundled type stubs.
+[[tool.mypy.overrides]]
+module = ["loguru.*"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

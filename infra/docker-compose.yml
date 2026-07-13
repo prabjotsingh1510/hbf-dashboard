@@ -1,0 +1,31 @@
+# Local development infrastructure.
+#
+# Brings up a PostgreSQL instance for the backend to connect to. Values are read from a local
+# `.env` in this `infra/` directory (copy `.env.example` to `.env`). The backend's own
+# DATABASE_URL (in backend/.env) should point at this instance.
+#
+#   cd infra
+#   cp .env.example .env
+#   docker compose up -d
+
+services:
+  postgres:
+    image: postgres:16
+    container_name: dabble-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-dabble}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-dabble}
+      POSTGRES_DB: ${POSTGRES_DB:-dabble_analytics}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - dabble_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-dabble} -d ${POSTGRES_DB:-dabble_analytics}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  dabble_pgdata:
