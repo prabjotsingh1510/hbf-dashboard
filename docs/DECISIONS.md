@@ -114,3 +114,130 @@ web framework.
 
 **Consequence.** If a data-access error ever reaches an HTTP request, the catch-all handler still
 renders it as a 500 error envelope — integration without coupling.
+
+## ADR-010 — Modular monolith, not microservices
+
+**Decision.** One backend codebase with clearly separated internal modules (ingestion / data access /
+business logic / API / reports), one PostgreSQL database, one frontend app.
+
+**Why.** At Dabble's scale (single company, a handful of ad accounts, one Shopify store today),
+microservices add operational overhead with no benefit.
+
+**Consequence.** Modules are split by pipeline stage, not deployed separately. Revisit only if one
+module (e.g. ingestion) needs independent scaling or deploy cadence.
+
+## ADR-011 — Python/FastAPI backend, Next.js/React frontend
+
+**Decision.** Data-engineering-heavy work (ingestion, transforms, KPIs) is Python (FastAPI,
+SQLAlchemy); the dashboard is Next.js/React.
+
+**Why.** Python's data ecosystem fits the backend; React matches the existing Meta-Ads dashboard so
+components/patterns can be shared. Confirmed by the user driving Milestones 2–4 in Python.
+
+**Consequence.** The frontend consumes the backend API only and never touches the database or source
+platforms directly.
+
+## ADR-012 — Synchronous SQLAlchemy
+
+**Decision.** The persistence layer is synchronous (`Session`, `sessionmaker`), not async.
+
+**Why.** Workloads are batch ingestion and straightforward queries; sync keeps Alembic, sessions, and
+the transaction manager simple. FastAPI runs sync path operations in a threadpool, so blocking DB I/O
+does not stall the event loop.
+
+**Consequence.** Endpoints that touch the DB are defined with `def` (threadpool), not `async def`.
+
+## ADR-013 — No module-level global state
+
+**Decision.** The engine/session factory live on the FastAPI application instance (`app.state.db`),
+created in the `lifespan` handler; settings come from a cached factory (`get_settings`).
+
+**Why.** Global mutable state is hard to test and reason about. Tying the connection pool's lifecycle
+to the app instance makes it overridable in tests and cleanly disposed on shutdown.
+
+**Consequence.** Dependencies read `request.app.state`; there is no module-level engine. Repositories
+and the transaction manager receive a `Session` by constructor injection.
+
+## ADR-014 — Four PostgreSQL schemas
+
+**Decision.** `raw` (verbatim, append-only), `ref` (dimensions/config), `analytics` (cleaned facts),
+`system` (ETL/report bookkeeping).
+
+**Why.** The schema boundary matches the pipeline stages and makes access rules obvious (dashboards
+read `analytics`, never `raw`). The migration creates the schemas before any object in them.
+
+**Consequence.** Every model sets its schema in `__table_args__`; downgrade is `DROP SCHEMA … CASCADE`.
+
+## ADR-015 — Native PG enums for status/platform; reference tables for marketplace/currency
+
+**Decision.** `order_status`, `sync_status`, and `ad_platform` are native PostgreSQL ENUM types.
+`marketplace` and `currency` are reference **tables** (FK-joined), not enums.
+
+**Why.** Small, fixed, code-controlled value sets on our own tables are best as typed enum columns.
+Marketplaces/currencies carry attributes, are extended at runtime, and are FK targets — a table is the
+right home (avoids two sources of truth). Raw campaign status is kept as verbatim text for fidelity.
+
+**Consequence.** `MarketplaceSlug`/`CurrencyCode`/`CampaignStatus` exist as code-level enums for seeds
+and constants, not as DB column types.
+
+## ADR-016 — Reusable mixins, scoped by purpose
+
+**Decision.** `TimestampMixin` (all tables), `AuditMixin` (`created_by`/`updated_by`, only
+human-maintained reference tables), `SoftDeleteMixin` (`deleted_at`, only FK-target reference
+dimensions), `IntegerPrimaryKeyMixin` (BIGINT identity).
+
+**Why.** DRY, and each mixin is applied only where justified: machine-written raw/analytics tables get
+timestamps only; audit is for rows people edit; soft delete protects historical facts from orphaning
+when a dimension is retired.
+
+**Consequence.** Raw is never deleted; analytics is rebuilt wholesale — neither needs audit or soft
+delete.
+
+## ADR-017 — psycopg v3 driver and deterministic constraint naming
+
+**Decision.** Use the psycopg v3 driver (`postgresql+psycopg://`) and a `MetaData` naming convention
+(`pk_`, `fk_`, `uq_`, `ix_`, `ck_`).
+
+**Why.** psycopg 3 is the modern, actively maintained driver. Deterministic constraint names keep
+Alembic autogenerate stable across machines and make migrations reviewable.
+
+**Consequence.** Check-constraint names are given as short discriminators (the convention prefixes
+`ck_<table>_`), and shared native enum types are created once in the migration (`create_type=False`
+on the columns).
+
+## ADR-018 — Lean, curated model set; code is authoritative over the draft schema
+
+**Decision.** Each milestone implements an explicit, curated table/field set rather than the full
+conceptual `ARCHITECTURE.md §3` draft. Where the two differ, the code wins and the difference is
+recorded in `ARCHITECTURE.md §0.2` (v1.2).
+
+**Why.** Build incrementally; avoid speculative tables. Nothing is redesigned silently — divergences
+are documented.
+
+**Consequence.** Deferred items (ad-set/ad grain, `*_insights_period`, product variants, ShopifyQL
+aggregates, analytics line-item/cohort grain, `order_status_rules`, `cogs_reference`, `dim_date`) are
+added in their own milestones with no schema redesign. The planned both-daily-and-period ad pulls
+(to avoid attribution-window drift) remain the intended direction.
+
+## ADR-019 — One file per model/module; optimize for maintainability
+
+**Decision.** Single Responsibility everywhere — one file per model and per framework component —
+even though it increases file count.
+
+**Why.** This database + data-access layer is the permanent foundation, maintained for years by other
+engineers. Clarity and locality beat terseness.
+
+**Consequence.** ~31 model files, per-concern framework modules, and explicit `__init__` re-exports.
+Do not consolidate files to reduce their number.
+
+## ADR-020 — Config from `.env` (Pydantic Settings), Loguru logging, one error envelope
+
+**Decision.** All configuration is loaded from the environment via Pydantic Settings (`DATABASE_URL`
+required, nothing hardcoded). Logging is Loguru (console + rotating file, stdlib intercept). HTTP
+errors use one `{"error": {type, message, detail}}` envelope via centralized handlers.
+
+**Why.** Twelve-factor configuration, uniform structured logs, and a single predictable error shape
+for API consumers.
+
+**Consequence.** Secrets never live in code or the repo; `.env` is git-ignored (only `.env.example` is
+tracked).

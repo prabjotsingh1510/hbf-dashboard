@@ -9,11 +9,17 @@ from __future__ import annotations
 
 from functools import lru_cache
 from typing import Literal
+from urllib.parse import urlparse
 
-from pydantic import Field
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app import __version__
+
+# Log levels Loguru understands (validated so a typo fails fast instead of silently misconfiguring).
+VALID_LOG_LEVELS: frozenset[str] = frozenset(
+    {"TRACE", "DEBUG", "INFO", "SUCCESS", "WARNING", "ERROR", "CRITICAL"}
+)
 
 
 class Settings(BaseSettings):
@@ -44,6 +50,12 @@ class Settings(BaseSettings):
         default=__version__,
         description="Application version, surfaced by the root endpoint.",
     )
+    port: int = Field(
+        default=8000,
+        ge=1,
+        le=65535,
+        description="Port the local dev server binds to (used by the run scripts).",
+    )
 
     # --- Logging ---------------------------------------------------------------------------
     log_level: str = Field(default="INFO", description="Minimum log level for all sinks.")
@@ -63,8 +75,33 @@ class Settings(BaseSettings):
     )
     db_connect_timeout: int = Field(
         default=5,
+        ge=1,
+        le=300,
         description="Seconds to wait for a PostgreSQL connection before failing (fail-fast health).",
     )
+
+    @field_validator("log_level", mode="before")
+    @classmethod
+    def _normalize_log_level(cls, value: str) -> str:
+        """Uppercase and validate the log level against the levels Loguru supports."""
+        level = str(value).upper()
+        if level not in VALID_LOG_LEVELS:
+            raise ValueError(
+                f"LOG_LEVEL must be one of {sorted(VALID_LOG_LEVELS)}, got {value!r}."
+            )
+        return level
+
+    @field_validator("database_url")
+    @classmethod
+    def _validate_database_url(cls, value: str) -> str:
+        """Ensure DATABASE_URL is a syntactically valid URL with a scheme and a host/path."""
+        parsed = urlparse(value)
+        if not parsed.scheme or not (parsed.netloc or parsed.path):
+            raise ValueError(
+                "DATABASE_URL must be a valid URL, e.g. "
+                "postgresql+psycopg://user:password@host:5432/database."
+            )
+        return value
 
     @property
     def is_production(self) -> bool:

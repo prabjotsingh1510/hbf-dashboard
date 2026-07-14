@@ -1,0 +1,13 @@
+{
+  "refunds": [
+    {
+      "id": 321000,
+      "order_id": 4567890123457,
+      "created_at": "2026-06-03T09:00:00+05:30",
+      "processed_at": "2026-06-03T09:00:05+05:30",
+      "note": "customer request",
+      "transactions": [{"id": 900, "amount": "799.00", "kind": "refund", "gateway": "razorpay", "status": "success"}],
+      "refund_line_items": [{"id": 5001, "line_item_id": 112, "quantity": 1, "subtotal": "799.00"}]
+    }
+  ]
+}

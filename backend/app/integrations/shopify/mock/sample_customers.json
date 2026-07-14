@@ -1,0 +1,6 @@
+{
+  "customers": [
+    {"id": 7890123456, "email": "asha@example.com", "first_name": "Asha", "last_name": "R", "phone": "+919000000001", "accepts_marketing": true, "orders_count": 3, "total_spent": "4500.00", "created_at": "2026-01-05T09:00:00+05:30"},
+    {"id": 7890123457, "email": "bala@example.com", "first_name": "Bala", "last_name": "K", "phone": null, "accepts_marketing": false, "orders_count": 1, "total_spent": "799.00", "created_at": "2026-05-20T14:00:00+05:30"}
+  ]
+}

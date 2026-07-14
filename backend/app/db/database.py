@@ -49,6 +49,19 @@ class Database:
             logger.warning("Database health check failed: {}", exc)
             return False
 
+    def current_revision(self) -> str | None:
+        """Return the applied Alembic revision from ``alembic_version``, or ``None`` if unavailable.
+
+        Read-only and never raises: any error (no connection, table absent, migrations not yet run)
+        is reported as ``None`` so health/readiness checks can degrade gracefully.
+        """
+        try:
+            with self._engine.connect() as connection:
+                row = connection.execute(text("SELECT version_num FROM alembic_version")).first()
+            return str(row[0]) if row is not None else None
+        except SQLAlchemyError:
+            return None
+
     def dispose(self) -> None:
         """Dispose of the connection pool. Called once during application shutdown."""
         self._engine.dispose()

@@ -1,0 +1,6 @@
+{
+  "products": [
+    {"id": 555, "title": "Widget", "handle": "widget", "product_type": "Gadgets", "vendor": "Dabble", "status": "active", "created_at": "2026-01-01T00:00:00+05:30", "variants": [{"id": 999, "sku": "SKU-1", "price": "649.50", "inventory_item_id": 2001}]},
+    {"id": 556, "title": "Gizmo", "handle": "gizmo", "product_type": "Gadgets", "vendor": "Dabble", "status": "active", "created_at": "2026-01-02T00:00:00+05:30", "variants": [{"id": 1000, "sku": "SKU-2", "price": "799.00", "inventory_item_id": 2002}]}
+  ]
+}

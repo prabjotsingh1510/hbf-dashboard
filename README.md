@@ -1,111 +1,129 @@
 # Dabble Analytics & Executive Reporting System
 
 Internal analytics and executive reporting for Dabble — collects data from multiple platforms,
-stores it in PostgreSQL, computes business KPIs, powers a React dashboard, and generates weekly
-HTML executive reports. The full blueprint is in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md),
-which is the single source of truth for the design.
+stores it in PostgreSQL, computes business KPIs, powers a React dashboard, and generates weekly HTML
+executive reports. The full blueprint is in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md), the single
+source of truth for the design.
 
-> **Current milestone — Backend Foundation (v0.1.0).** Only backend *infrastructure* is
-> implemented: application wiring, configuration, logging, database session management, health
-> endpoints, error handling, and Alembic. There are **no** data-source integrations, business
-> logic, KPIs, database tables, reports, or dashboard yet — those arrive in later milestones.
+**Documentation index**
+
+| Doc | What it covers |
+|---|---|
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Full system blueprint & data model (source of truth) |
+| [docs/DATA_ACCESS_LAYER.md](docs/DATA_ACCESS_LAYER.md) | DTO / Mapper / Repository / Transaction / Ingestion framework |
+| [docs/INTEGRATION_SDK.md](docs/INTEGRATION_SDK.md) | Reusable HTTP client: auth / retry / rate limit / pagination / metrics |
+| [docs/SHOPIFY_INFRASTRUCTURE.md](docs/SHOPIFY_INFRASTRUCTURE.md) | Shopify connector infrastructure (config, client, dry-run, health) |
+| [docs/CONNECTOR_GUIDE.md](docs/CONNECTOR_GUIDE.md) | How to build a new source connector |
+| [docs/LOCAL_DEVELOPMENT.md](docs/LOCAL_DEVELOPMENT.md) | Detailed local setup, running, testing, debugging |
+| [docs/DECISIONS.md](docs/DECISIONS.md) | Architecture Decision Record |
+| [docs/ROADMAP.md](docs/ROADMAP.md) | Milestones — done and remaining |
+| [docs/kpi_definitions.md](docs/kpi_definitions.md) | KPI catalogue (definitions filled in with the KPI engine) |
+
+---
+
+## Completed milestones
+
+| # | Milestone | Scope | Status |
+|---|---|---|---|
+| 1 | Architecture | Full system blueprint & data model (`ARCHITECTURE.md` v1.2) | ✅ |
+| 2 | Backend Foundation | FastAPI app, config, logging, DI, health endpoints, Alembic | ✅ |
+| 3 | Database Layer | 31 SQLAlchemy 2.x models + initial migration (verified on PostgreSQL 17) | ✅ |
+| 4 | Data Access & Ingestion Framework | DTO · Mapper · Repository · Transaction Manager · Ingestion | ✅ |
+| 5 | Integration SDK | Reusable HTTP client: auth · retry · rate limit · pagination · metrics | ✅ |
+| — | Project Hardening | Dev scripts, config/startup validation, health/ready/version, logging | ✅ |
+
+Latest git tag: `v0.4.0`. See [docs/ROADMAP.md](docs/ROADMAP.md) for what's next.
+
+---
+
+## Current architecture
+
+Data flows in one direction. Revenue only ever originates from Shopify; the dashboard and the weekly
+report call the **same** business-logic layer, so numbers can never diverge.
+
+```
+Data Sources         Shopify · Meta Ads · Google Ads · (future: Amazon/Blinkit/FirstCry · Shopflo/BIK)
+      ↓
+Ingestion            connector -> DTO -> Mapper -> Repository -> Transaction Manager   [framework built, M4]
+      ↓
+PostgreSQL           raw (immutable) -> reference -> analytics (cleaned facts)          [31 tables, M3]
+      ↓
+Business Logic       KPIs computed on demand, never stored                             (next milestones)
+      ↓
+API + Report Gen     one calculation layer, two consumers                             (next milestones)
+      ↓
+React Dashboard + Weekly HTML Report                                                   (next milestones)
+```
+
+Four PostgreSQL schemas: `raw` (verbatim, append-only), `ref` (dimensions/config), `analytics`
+(cleaned facts — **no KPI tables**), `system` (ETL/report bookkeeping).
 
 ---
 
 ## Tech stack
 
-Python 3.12 · FastAPI · PostgreSQL · SQLAlchemy 2.x · Alembic · Pydantic v2 · pydantic-settings ·
-python-dotenv · Loguru · httpx · Jinja2 · psycopg (v3).
+Python 3.12 · FastAPI · PostgreSQL 14+ · SQLAlchemy 2.x · Alembic · Pydantic v2 · pydantic-settings ·
+python-dotenv · Loguru · httpx · Jinja2 · psycopg (v3). Dev tooling: pytest · ruff · mypy (strict).
 
 ---
 
-## Repository layout
+## Project structure
 
 ```
 hbf-dashboards/
-├── backend/            # the FastAPI backend (all code for this milestone)
+├── backend/
 │   ├── app/
-│   │   ├── main.py             # FastAPI entrypoint (create_app + lifespan)
-│   │   ├── core/               # config, logging, scheduler seam, exception handlers
-│   │   ├── db/                 # base, engine, session, database, Alembic migrations
-│   │   │   └── models/         # raw / reference / analytics ORM packages (empty — no tables yet)
-│   │   ├── api/                # deps.py (DI) + system.py (/ and /health)
-│   │   ├── schemas/            # Pydantic request/response models
-│   │   ├── ingestion/          # source connectors        (scaffold only)
-│   │   ├── transform/          # raw -> analytics jobs     (scaffold only)
-│   │   ├── business_logic/     # KPI modules               (scaffold only)
-│   │   ├── reports/            # weekly HTML generator      (scaffold only)
-│   │   └── snapshots/          # inventory/campaign/daily-revenue snapshots (placeholders)
-│   ├── tests/                  # api / ingestion / business_logic
-│   ├── alembic.ini
-│   ├── pyproject.toml
-│   └── .env.example
-├── infra/              # docker-compose.yml + .env.example (local PostgreSQL)
-├── docs/               # ARCHITECTURE.md (source of truth) + kpi_definitions.md
-├── frontend/           # React app (later milestone — empty)
+│   │   ├── main.py               # FastAPI entrypoint (create_app + lifespan)
+│   │   ├── exceptions.py         # data-access exception hierarchy (framework-agnostic)
+│   │   ├── core/                 # config, logging, constants, scheduler seam, HTTP exception handlers
+│   │   ├── db/                   # base, engine, session, database, enums, mixins
+│   │   │   ├── models/           # raw(17) · reference(7) · analytics(4) · system(3)  = 31 tables
+│   │   │   └── migrations/       # Alembic (initial migration present)
+│   │   ├── dto/                  # Pydantic DTOs — BaseDTO + placeholders          [M4]
+│   │   ├── mappers/              # BaseMapper (DTO <-> model)                       [M4]
+│   │   ├── repositories/         # BaseRepository/GenericRepository + UPSERT        [M4]
+│   │   ├── transactions/         # TransactionManager                              [M4]
+│   │   ├── ingestion/            # connector framework (config/results/history/jobs) [M4]
+│   │   ├── services/             # per-platform service scaffold (shopify/meta/…)   (scaffold)
+│   │   ├── api/                  # deps.py (DI) + system.py (/ and /health)
+│   │   ├── schemas/              # Pydantic request/response models
+│   │   ├── transform/            # raw -> analytics jobs         (scaffold)
+│   │   ├── business_logic/       # KPI modules                    (scaffold)
+│   │   ├── reports/              # weekly HTML generator + builders (scaffold)
+│   │   └── snapshots/            # inventory/campaign/daily-revenue (placeholders)
+│   ├── tests/                    # api · dto · mappers · repositories · transactions
+│   ├── alembic.ini · pyproject.toml · .env.example
+├── infra/                        # docker-compose.yml + .env.example (local PostgreSQL)
+├── docs/                         # architecture, data-access, connector guide, decisions, roadmap, …
+├── frontend/                     # React app (later milestone — empty)
 └── README.md
 ```
 
-Every folder under `app/` maps to one stage of the pipeline in `docs/ARCHITECTURE.md §1.1`. The
-`ingestion`, `transform`, `business_logic`, and `reports` packages are scaffolded (package
-`__init__.py` with docstrings) but intentionally contain no implementation this milestone.
+Every folder under `app/` maps to one stage of the pipeline in `docs/ARCHITECTURE.md §1.1`.
+`transform`, `business_logic`, and `reports` are scaffolded (docstring `__init__.py`) pending their
+milestones.
 
 ---
 
-## Prerequisites
+## Running locally
 
-- **Python 3.12+**
-- **PostgreSQL 14+** — either your own instance, or the bundled `infra/docker-compose.yml`
-  (requires Docker).
-
----
-
-## Quick start
-
-### 1. Start PostgreSQL (optional — skip if you already have one)
+Full details in [docs/LOCAL_DEVELOPMENT.md](docs/LOCAL_DEVELOPMENT.md). The short version:
 
 ```bash
-cd infra
-cp .env.example .env          # adjust credentials if you like
-docker compose up -d
-cd ..
-```
+# 1. Database — bring up PostgreSQL (or use your own; see Database setup below)
+cd infra && cp .env.example .env && docker compose up -d && cd ..
 
-### 2. Create and activate a virtual environment
-
-```bash
+# 2. Backend — virtual environment + dependencies
 cd backend
 python -m venv .venv
-# Windows (PowerShell):
-.venv\Scripts\Activate.ps1
-# macOS / Linux:
-source .venv/bin/activate
-```
+.venv\Scripts\Activate.ps1          # Windows PowerShell   (macOS/Linux: source .venv/bin/activate)
+pip install -e ".[dev]"
 
-### 3. Install dependencies
+# 3. Configure
+cp .env.example .env                 # then set DATABASE_URL
 
-```bash
-pip install -e ".[dev]"       # runtime + dev tools (pytest, ruff, mypy)
-# or, runtime only:
-pip install -e .
-```
-
-### 4. Configure the environment
-
-```bash
-cp .env.example .env
-```
-
-Edit `backend/.env` and set `DATABASE_URL` to your database. If you used the docker-compose
-instance above with default values, the example URL already matches:
-
-```
-DATABASE_URL=postgresql+psycopg://dabble:dabble@localhost:5432/dabble_analytics
-```
-
-### 5. Run the API
-
-```bash
+# 4. Create the schema, then run
+alembic upgrade head
 uvicorn app.main:app --reload
 ```
 
@@ -113,40 +131,105 @@ Then open:
 
 | URL | What |
 |---|---|
-| http://127.0.0.1:8000/ | Service metadata (`{"service","status","version"}`) |
-| http://127.0.0.1:8000/health | Health check (`{"api","database"}`) |
+| http://127.0.0.1:8000/ | Service metadata |
+| http://127.0.0.1:8000/health | Health: api · database · version · environment · timestamp · migration |
+| http://127.0.0.1:8000/ready | Readiness: database connectivity · migration applied · configuration |
+| http://127.0.0.1:8000/version | Version: app · git sha · build timestamp · python |
 | http://127.0.0.1:8000/docs | Swagger UI |
-| http://127.0.0.1:8000/redoc | ReDoc |
 
 ---
 
-## Database migrations (Alembic)
+## Convenience scripts
+
+Instead of typing the commands by hand, use the wrappers in `backend/scripts/` (run from `backend/`).
+They pick up the project virtualenv automatically.
+
+| Task | PowerShell (Windows) | Bash (macOS/Linux) | Make |
+|---|---|---|---|
+| Set up venv + deps | `.\scripts\setup.ps1` | `./scripts/setup.sh` | `make install` |
+| Run the dev server | `.\scripts\run.ps1` | `./scripts/run.sh` | `make run` |
+| Run tests | `.\scripts\test.ps1` | `./scripts/test.sh` | `make test` |
+| Lint (ruff) | `.\scripts\lint.ps1 -Fix` | `./scripts/lint.sh --fix` | `make lint` |
+| Type-check (mypy) | `.\scripts\typecheck.ps1` | `./scripts/typecheck.sh` | `make typecheck` |
+| Apply migrations | `.\scripts\migrate.ps1` | `./scripts/migrate.sh` | `make migrate` |
+| Roll back one migration | `.\scripts\rollback.ps1` | — | `make rollback` |
+| Reset the database (drop + recreate) | `.\scripts\reset_database.ps1` | — | — |
+
+The Makefile targets `.venv/bin/python` (Unix layout); on native Windows use the PowerShell scripts.
+
+---
+
+## Database setup
+
+The backend needs a PostgreSQL database and a `DATABASE_URL` pointing at it.
+
+- **Option A — docker-compose (recommended):** `cd infra && cp .env.example .env && docker compose up -d`
+  provisions `postgres:16` on port 5432 with the credentials in `infra/.env`. The default
+  `DATABASE_URL` in `backend/.env.example` already matches it.
+- **Option B — your own PostgreSQL:** create a database and point `DATABASE_URL` at it, e.g.
+  `postgresql+psycopg://user:password@localhost:5432/dabble_analytics`.
+
+`DATABASE_URL` uses the psycopg v3 driver (`postgresql+psycopg://`). The four schemas
+(`raw`/`ref`/`analytics`/`system`) and all tables are created by the Alembic migration — you do not
+create them by hand.
+
+---
+
+## Migration commands (Alembic)
 
 Run from the `backend/` directory. Alembic reads `DATABASE_URL` from your `.env` (via application
-settings) — it is **not** stored in `alembic.ini`.
+settings); it is **not** stored in `alembic.ini`.
 
 ```bash
-alembic upgrade head                                  # apply migrations
-alembic revision --autogenerate -m "describe change"  # generate a migration from model changes
-alembic current                                       # show current revision
-alembic downgrade -1                                  # revert the last migration
+alembic upgrade head                                  # create/upgrade all schemas + tables
+alembic downgrade base                                # drop everything this project created
+alembic current                                       # show the applied revision
+alembic history                                       # list revisions
+alembic revision --autogenerate -m "describe change"  # generate a migration after changing models
 ```
 
-> No ORM models exist yet, so autogenerate currently produces empty migrations. When models are
-> added under `app/db/models/*`, import them in `app/db/migrations/env.py` so autogenerate can see
-> them.
+> After adding or changing a model, autogenerate a migration and review it before committing. New
+> model modules must be imported so `app/db/migrations/env.py` sees them (it imports
+> `app.db.models`, whose package `__init__` re-exports every model).
 
 ---
 
-## Tests
+## Testing commands
 
 ```bash
 cd backend
-pytest
+pytest                       # full suite; uses in-memory SQLite by default
+ruff check app tests         # lint
+mypy app                     # strict type-check
 ```
 
-The included tests exercise `/` and `/health` (the latter via a dependency override, so no live
-database is required).
+Some data-access tests use PostgreSQL-only SQL (`INSERT ... ON CONFLICT`) and are **skipped** on
+SQLite. To run the whole suite against real PostgreSQL, point `TEST_DATABASE_URL` at a throwaway
+database:
+
+```bash
+TEST_DATABASE_URL=postgresql+psycopg://user:pass@localhost:5432/dabble_test pytest
+```
+
+---
+
+## Development workflow
+
+1. Branch off `main` (never commit straight to `main`).
+2. Make the change. Keep one responsibility per module; do not put business logic in models.
+3. `ruff check app tests --fix` — lint + autofix.
+4. `mypy app` — must be clean (strict).
+5. `pytest` — must pass (run the PostgreSQL variant if you touched persistence).
+6. If you changed a model: `alembic revision --autogenerate -m "..."`, review the migration, and
+   verify `alembic upgrade head` / `downgrade base` round-trip.
+7. Commit with a descriptive message; open a PR into `main`.
+
+**On Windows (PowerShell)** the same steps have one-command wrappers (see *Convenience scripts*):
+`.\scripts\lint.ps1 -Fix` → `.\scripts\typecheck.ps1` → `.\scripts\test.ps1`, and
+`.\scripts\migrate.ps1` after a model change. On Unix/macOS use the `.sh` scripts or
+`make lint typecheck test migrate`.
+
+Do not commit `.env` (only `.env.example` is tracked). Never store secrets in the repo.
 
 ---
 
@@ -158,11 +241,13 @@ All configuration comes from `backend/.env` (loaded by Pydantic Settings). Nothi
 |---|---|---|---|
 | `DATABASE_URL` | **yes** | — | SQLAlchemy URL, `postgresql+psycopg://user:pass@host:5432/db` |
 | `APP_NAME` | no | `Dabble Analytics Backend` | Service name shown at `/` |
+| `APP_PORT` | no | `8000` | Port the local dev server binds to (used by the run scripts) |
 | `ENVIRONMENT` | no | `development` | `development` \| `staging` \| `production` (switches log format) |
 | `LOG_LEVEL` | no | `INFO` | Minimum log level for all sinks |
 | `LOG_DIR` | no | `logs` | Directory for rotating file logs |
 | `SQL_ECHO` | no | `false` | Echo SQLAlchemy SQL to logs (dev only) |
 | `DB_CONNECT_TIMEOUT` | no | `5` | Seconds to wait for a PostgreSQL connection before failing |
+| `TEST_DATABASE_URL` | no | — | Used by tests to run against real PostgreSQL instead of SQLite |
 
 `infra/.env.example` is a **separate** file consumed by docker-compose to provision the PostgreSQL
 container (`POSTGRES_USER` / `POSTGRES_PASSWORD` / `POSTGRES_DB` / `POSTGRES_PORT`); its values must
@@ -170,14 +255,12 @@ line up with `DATABASE_URL` in `backend/.env`.
 
 ---
 
-## Design principles carried into the code
+## Core principles
 
-- **Shopify is the only source of revenue truth** — enforced later in the business-logic layer.
-- **KPIs are never stored; they are always computed** from analytics fact tables (there is no
-  precomputed KPI table).
-- **Raw data is immutable** — ingestion only ever INSERTs or UPSERTs into the `raw` layer; it never
-  UPDATEs or DELETEs historical rows.
-- **Business logic lives in exactly one layer** — the API and the weekly report both call it, so
-  the numbers can never diverge.
+- **Shopify is the only source of revenue truth** — ad platforms provide spend/performance only.
+- **KPIs are never stored; they are always computed** from analytics fact tables.
+- **Raw data is immutable** — ingestion only INSERTs/UPSERTs into `raw`; never UPDATE/DELETE.
+- **Business logic lives in exactly one layer** — the API and the weekly report both call it.
+- **Connectors never touch models directly** — they go through the repository layer.
 - **No global state** — settings are a cached factory; the engine/session pool lives on the FastAPI
-  application instance (`app.state`), not in module globals.
+  application instance (`app.state`).
