@@ -5,8 +5,13 @@ The reusable machinery already exists (Milestone 4 — see [DATA_ACCESS_LAYER.md
 a connector should contain **almost no database logic**. It parses an API into DTOs and hands them to
 the framework.
 
-> The code snippets below are **illustrative** of a future connector milestone. No connector is
-> implemented yet; this guide defines the pattern every one must follow.
+> The code snippets below are **illustrative** — they show the batch pattern in its simplest form.
+> A real, working reference now exists: `app/ingestion/shopify/orders_job.py` (Milestone 5B).
+>
+> **Two shapes, pick the right one.** Batch sources (CSV uploads, a day of Meta/Google insights)
+> subclass `BaseIngestionJob` directly, as shown below. Cursor-paginated streaming sources (Shopify)
+> subclass `ShopifyStreamingJob` instead — see [Streaming connectors](#streaming-connectors) at the end
+> and ADR-021.
 
 ---
 
@@ -15,11 +20,11 @@ the framework.
 ```
 External API
     ↓        the source's REST/GraphQL API
-HTTP Client        app/services/<platform>/     auth · paging · rate limits · retries · timeouts
+HTTP Client        app/integrations/<platform>/  auth · paging · rate limits · retries · timeouts
     ↓        raw JSON
   DTO              app/dto/<platform>.py         validate + type the payload (Pydantic v2)
     ↓        typed DTOs
- Mapper            app/mappers or ingestion/<platform>/   DTO -> model / DTO -> column rows
+ Mapper            app/mappers/<platform>.py     DTO -> model / DTO -> column rows
     ↓        model rows
 Repository         app/repositories/             bulk_upsert into the raw table (the only DB caller)
     ↓
@@ -35,10 +40,11 @@ Sync History       system.etl_runs / api_sync_logs   written automatically by Ba
 
 ## Layer responsibilities
 
-### 1. HTTP Client — `app/services/<platform>/client.py`
+### 1. HTTP Client — `app/integrations/<platform>/client.py`
 **Does:** authentication, base URL, pagination, rate-limit handling, retry/backoff, timeouts, and
-returning raw response data (dicts). Built on `httpx`. Reads credentials from environment-backed
-settings.
+returning raw response data (dicts). Built on the Integration SDK's `BaseHTTPClient` (`httpx`). Reads
+credentials from environment-backed settings. (The `app/services/` scaffold predates the Integration
+SDK and is unused — platform clients live under `app/integrations/`.)
 **Must not:** know about DTOs, models, or the database. It returns raw payloads and nothing else.
 
 ### 2. DTO — `app/dto/<platform>.py`
@@ -76,7 +82,12 @@ write history code.
 
 ## Recipe: add a connector
 
-Suppose we are adding **Shopify orders**.
+Suppose we are adding **Shopify orders**, as a batch job, in the simplest possible form.
+
+> **This recipe is a teaching example, not the shipped code.** The real Shopify orders connector is a
+> *streaming* job and differs deliberately: its DTO mirrors Shopify's payload (`id`, not
+> `shopify_order_id` — the mapper does that translation), and one order fans out into five raw tables.
+> Read `app/ingestion/shopify/orders_job.py` for the real thing; read on here for the pattern.
 
 **1. DTO** — extend the placeholder in `app/dto/shopify.py`:
 
@@ -88,7 +99,7 @@ class ShopifyOrderDTO(BaseDTO):
     raw_payload: dict[str, Any] | None = None
 ```
 
-**2. Mapper** — `app/ingestion/shopify/mapper.py`:
+**2. Mapper** — `app/mappers/shopify.py`:
 
 ```python
 class ShopifyOrderMapper(BaseMapper[ShopifyOrderDTO, RawShopifyOrder]):
@@ -104,9 +115,9 @@ class ShopifyOrderMapper(BaseMapper[ShopifyOrderDTO, RawShopifyOrder]):
         return ShopifyOrderDTO.from_model(model)
 ```
 
-**3. HTTP client** — `app/services/shopify/client.py` (auth, paging, rate limits; returns raw dicts).
+**3. HTTP client** — `app/integrations/shopify/client.py` (auth, paging, rate limits; returns raw dicts).
 
-**4. Job** — `app/ingestion/shopify/jobs.py`, subclassing `BaseIngestionJob`:
+**4. Job** — `app/ingestion/<platform>/<entity>_job.py`, subclassing `BaseIngestionJob`:
 
 ```python
 class ShopifyOrdersJob(BaseIngestionJob[ShopifyOrderDTO]):
@@ -167,6 +178,61 @@ summary = ShopifyConnector(session, ConnectorConfig(source="shopify"), client).r
 - **Aggregation** — `BaseConnector.run()` returns a `SyncSummary` across all entity jobs.
 
 ---
+
+## Streaming connectors
+
+`BaseIngestionJob.execute` materializes the whole `fetch()` iterator and wraps **one** transaction
+around the entire persist. That is right for a batch source, and wrong for a cursor-paginated one like
+Shopify: a backfill is an unbounded stream, the full result set need not fit in memory, and a failure
+on the last page would roll back every page before it.
+
+`ShopifyStreamingJob` (ADR-021) is an **additive** subclass that keeps every guarantee above and
+changes only the granularity — pages are processed as they arrive, each commits on its own, and the
+next-page cursor is checkpointed to `system.source_sync_state` **inside the page's own transaction**,
+so the resume point can never point past data that was actually committed.
+
+A streaming job implements four hooks instead of `fetch`/`persist` (which raise `NotImplementedError`):
+
+```python
+class ShopifyOrdersJob(ShopifyStreamingJob[ShopifyOrderDTO]):
+    entity = "orders"
+
+    @property
+    def root_key(self) -> str:           # response envelope key
+        return "orders"
+
+    def endpoint_path(self) -> str:      # from the endpoint registry, never a hardcoded URL
+        return self.endpoints.orders
+
+    def initial_params(self, checkpoint): ...   # first page; checkpoint.watermark scopes incrementals
+    def process_page(self, records, statistics): ...  # map + upsert; runs inside the page transaction
+```
+
+### When the entity is only reachable per parent
+
+Some entities have no top-level list endpoint at all — Shopify serves refunds and transactions only
+from `/orders/{id}/refunds.json` and `/orders/{id}/transactions.json`. `ShopifyPerOrderJob` extends
+the streaming job for exactly this: the **stream is still one cursor-paginated endpoint** (orders), and
+each page fans out one sub-request per record. Every guarantee still comes from `ShopifyStreamingJob`;
+a subclass supplies only the child endpoint, model, conflict column, and mapper.
+
+Two consequences worth knowing before copying the pattern:
+
+- **It is an N+1 read.** One page of parents plus one request per parent. Inherent to the API's shape,
+  not a choice. The page size is therefore deliberately smaller (`per_order_page_size`), because those
+  sub-requests happen *inside* the page's transaction.
+- **The parent must exist first.** Child tables carry NOT NULL foreign keys to the parent, so a child
+  whose parent is absent is skipped and counted (`SyncStatistics.skipped`), never dropped silently.
+  `ShopifyConnector` guarantees the ordering.
+
+Extra rules for streaming jobs:
+
+- [ ] `process_page` **never commits** — the page's transaction is owned by `execute`.
+- [ ] The job **owns its session**. `TransactionManager.begin()` silently degrades to a SAVEPOINT if a
+      transaction is already open, which would make per-page commits non-durable.
+- [ ] Writes stay **UPSERT by external id**, because resume replays the interrupted page.
+- [ ] Reuse `ShopifyCursorPaginator` rather than hand-rolling the `Link` loop — it carries the
+      non-advancing-cursor guard.
 
 ## Rules checklist
 

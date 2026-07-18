@@ -50,8 +50,13 @@ def test_timestamp_and_audit_dtos_have_optional_fields() -> None:
     assert audit.updated_by is None
 
 
-def test_placeholder_dto_requires_its_external_id() -> None:
-    order = ShopifyOrderDTO(shopify_order_id=123)
-    assert order.shopify_order_id == 123
+def test_shopify_order_dto_requires_its_external_id() -> None:
+    """The DTO mirrors Shopify's payload, where the order's external id is ``id``.
+
+    Translating ``id`` to the ``shopify_order_id`` column is the mapper's job (ADR-007), so the
+    external id keeps the source's own name at this boundary.
+    """
+    order = ShopifyOrderDTO(id=123)
+    assert order.id == 123
     with pytest.raises(ValidationError):
         ShopifyOrderDTO()  # type: ignore[call-arg]

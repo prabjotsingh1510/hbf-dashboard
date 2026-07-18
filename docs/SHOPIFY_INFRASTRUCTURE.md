@@ -5,8 +5,9 @@ It prepares everything needed to authenticate and sync Shopify **without** doing
 no credentials required, no persistence, no DTO mapping. A **dry run** over bundled mock payloads
 proves the whole read path. This is the canonical reference implementation for every future connector.
 
-> Milestone 5A — infrastructure only. The first real sync (persisting to the `raw` layer) is a later
-> milestone.
+> Milestone 5A — infrastructure only: this document covers the read path up to the dry run. The first
+> real sync (persisting to the `raw` layer) landed in Milestone 5B and is documented in
+> [CONNECTOR_GUIDE.md](CONNECTOR_GUIDE.md) and ADR-021; the layers below are what it is built on.
 
 ---
 
@@ -141,10 +142,15 @@ non-advancing guard, simulation), dry run, and orchestrator.
 
 ## Future roadmap
 
-- **First real sync (next milestone):** wire `ShopifyClient` + `ShopifyCursorPaginator` into a
-  `BaseIngestionJob` (M4 ingestion framework), map Shopify DTOs (M4 `app/dto/shopify.py`) via a mapper,
-  and UPSERT into the `raw_shopify_*` tables through the repository layer — writing sync history
-  automatically. Implement `ShopifyOrchestrator.run_full` / `run_incremental` / `resume`.
+- **Ingestion — done (M5B–M5D).** `ShopifyClient` + `ShopifyCursorPaginator` are wired into
+  `ShopifyStreamingJob` (an additive extension of the M4 `BaseIngestionJob` — ADR-021), Shopify DTOs are
+  mapped by `app/mappers/shopify.py`, and rows are UPSERTed into `raw_shopify_*` through the repository
+  layer with sync history written automatically. All seven entities are live — orders, products,
+  collections, inventory (dated snapshot, ADR-022), customers, refunds and transactions — run in
+  dependency order by `ShopifyConnector` and driven by `backend/scripts/shopify_sync.py`
+  (health / dry-run / limited / historical / resume).
+  `ShopifyOrchestrator.run_full` / `run_incremental` / `resume` remain reserved; the connector and CLI
+  now cover those paths.
 - **OAuth:** implement `ShopifyOAuthPlaceholder` for public apps.
 - **GraphQL / ShopifyQL:** activate the reserved endpoints for metrics not available on REST.
 - **Other connectors:** Meta, Google, Amazon, Blinkit, FirstCry follow this exact shape.

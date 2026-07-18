@@ -1,0 +1,7 @@
+{
+  "data": [
+    {"campaign_id": "23851234567890", "date_start": "2026-06-01", "date_stop": "2026-06-01", "spend": "4210.55", "impressions": "182304", "clicks": "3921", "reach": "150221", "actions": [{"action_type": "purchase", "value": "18"}, {"action_type": "add_to_cart", "value": "64"}]},
+    {"campaign_id": "23851234567891", "date_start": "2026-06-01", "date_stop": "2026-06-01", "spend": "1180.00", "impressions": "40122", "clicks": "1502", "reach": "38110", "actions": [{"action_type": "purchase", "value": "9"}]}
+  ],
+  "paging": {"cursors": {"before": "MAZDZD", "after": "MjIZD"}}
+}

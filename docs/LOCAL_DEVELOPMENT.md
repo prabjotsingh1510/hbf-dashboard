@@ -156,6 +156,31 @@ mypy app                     # must be clean
 
 Strict mode is configured in `pyproject.toml`; generated migrations are excluded.
 
+## 10a. Running a Shopify sync
+
+All Shopify ingestion goes through one CLI. Credentials come from `backend/.env`
+(`SHOPIFY_STORE` / `SHOPIFY_ACCESS_TOKEN` / `SHOPIFY_API_VERSION`) — see
+[SHOPIFY_LIVE_SETUP.md](SHOPIFY_LIVE_SETUP.md). Nothing is hardcoded and no token is ever printed.
+
+```powershell
+python scripts/shopify_sync.py --health          # config + DB; no API calls, no writes
+python scripts/shopify_sync.py --dry-run         # probe every endpoint read-only; no writes
+python scripts/shopify_sync.py --last-days 30    # limited sync (first real write)
+python scripts/shopify_sync.py --since 2024-01-01
+python scripts/shopify_sync.py --full            # historical backfill
+python scripts/shopify_sync.py --resume          # continue from checkpoints
+```
+
+Useful flags: `--entities orders products` limits the run; `--max-pages 2` stops each job early for a
+smoke test. Running the CLI with no mode prints help and exits `2` — it will never default to
+backfilling a live store.
+
+`.\scripts\shopify_validate.ps1` prints the full go-live sequence (health → dry-run → limited →
+reconcile → historical), and runs one stage with `-Stage <name> -Execute`.
+
+> Without a token, `--health` reports `degraded` and `--dry-run` / sync modes refuse and exit `1`.
+> That is the expected "not ready" state, not a bug.
+
 ## 11. Common debugging steps
 
 - **`/health` says `database: disconnected` (503).** The API is up but can't reach PostgreSQL. Check
@@ -184,7 +209,7 @@ Strict mode is configured in `pyproject.toml`; generated migrations are excluded
 2. In the browser tree: **Servers → (your server) → Databases → `dabble_analytics` → Schemas**. You
    should see `analytics`, `ref`, `raw`, and `system` (alongside the default `public`).
 3. Expand a schema → **Tables** to see its tables (e.g. `raw` has 17, `ref` 7, `analytics` 4,
-   `system` 3). Right-click a table → **View/Edit Data → All Rows** to inspect it.
+   `system` 4). Right-click a table → **View/Edit Data → All Rows** to inspect it.
 4. Confirm the migration state: **`public` → Tables → `alembic_version`** holds the current revision
    id (right-click → View/Edit Data).
 5. Run a quick count with the **Query Tool** (right-click the database → Query Tool):
@@ -197,7 +222,7 @@ Strict mode is configured in `pyproject.toml`; generated migrations are excluded
    ORDER BY table_schema;
    ```
 
-   Expect `analytics=4`, `raw=17`, `ref=7`, `system=3` after `alembic upgrade head`.
+   Expect `analytics=4`, `raw=17`, `ref=7`, `system=4` after `alembic upgrade head`.
 
 > No pgAdmin? The bundled `psql` works too:
 > `& "C:\Program Files\PostgreSQL\17\bin\psql.exe" -U postgres -d dabble_analytics -c "\dn"` lists

@@ -12,7 +12,13 @@ from app.dto.placeholders import (
     BlinkitPlaceholderDTO,
     FirstCryPlaceholderDTO,
 )
-from app.dto.shopify import ShopifyCustomerDTO, ShopifyOrderDTO, ShopifyProductDTO
+from app.dto.shopify import (
+    ShopifyCollectionDTO,
+    ShopifyCustomerDTO,
+    ShopifyInventoryLevelDTO,
+    ShopifyOrderDTO,
+    ShopifyProductDTO,
+)
 
 __all__ = [
     "AmazonPlaceholderDTO",
@@ -24,7 +30,9 @@ __all__ = [
     "GoogleInsightDTO",
     "MetaCampaignDTO",
     "MetaInsightDTO",
+    "ShopifyCollectionDTO",
     "ShopifyCustomerDTO",
+    "ShopifyInventoryLevelDTO",
     "ShopifyOrderDTO",
     "ShopifyProductDTO",
     "TimestampDTO",

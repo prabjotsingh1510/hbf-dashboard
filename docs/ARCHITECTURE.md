@@ -1,6 +1,6 @@
 # Dabble Analytics & Executive Reporting System — Technical Design Document
 
-**Status:** Draft v1.2 — architecture & data model (v1.2 records the Milestone-3 physical model; see §0.2)
+**Status:** Draft v1.3 — architecture & data model (§0.2 records the Milestone-3 physical model; the v1.3 addendum records `system.source_sync_state`, added in Milestone 5B — see ADR-021)
 **Scope:** Full system blueprint. Sections 1–12 are the conceptual design; §0.2 reconciles it with the tables actually built in the database layer.
 **Inspired by:** Halfbutfull (HBF) reporting system (reverse-engineered from output reports only — no source access).
 
@@ -26,16 +26,22 @@ Three rules govern every decision in this document:
 
 Milestone 3 built the SQLAlchemy models + initial Alembic migration to an **explicit, curated table list** (a deliberately lean first cut). Where that list differs from the conceptual tables in §3, **the code is authoritative for what exists today**; the deferred items below remain the intended direction and are added in their own milestones. This is recorded here rather than silently changing §3.
 
-**Implemented (31 tables across schemas `raw` / `ref` / `analytics` / `system`):**
+> **v1.3 addendum (Milestone 5B).** `system.source_sync_state` — listed as deferred below since v1.2 —
+> is now built (32 tables; `system` has 4). It is the durable home for a streaming connector's resume
+> cursor and incremental watermark, exactly as §3.4 sketched it. Keyed `(source, entity)` rather than
+> §3.4's `source_name`, to match the identity `etl_runs` already records as `(source, run_type)` and to
+> honour ADR-002 (surrogate BIGINT PK; the business key gets its own unique index). See ADR-021.
+
+**Implemented (32 tables across schemas `raw` / `ref` / `analytics` / `system`):**
 - **raw (17):** shopify — orders, line_items, products, customers, refunds, transactions, inventory_levels, collections · meta — campaigns, insights_daily · google — campaigns, insights_daily · placeholders — amazon, blinkit, firstcry, manual_shopflo, manual_bik.
 - **ref (7):** marketplace, marketplace_mapping, campaign_mapping, brand, product_category, currency, country.
 - **analytics (4):** fact_orders, fact_products, fact_customers, fact_marketing.
-- **system (3):** etl_runs, api_sync_logs, report_history.
+- **system (4):** etl_runs, api_sync_logs, report_history, source_sync_state *(added in M5B)*.
 
 **Renamed / represented differently vs §3 (not a redesign — same intent, milestone's naming):**
 - Analytics facts consolidated to `fact_orders` / `fact_products` / `fact_customers` / `fact_marketing`. `fact_products`/`fact_customers` carry the canonical product/customer identity that §3 sketched as `dim_product`/`dim_customer`. `fact_marketing` replaces `fact_marketing_spend_daily`.
 - `ref.marketplace` supersedes `dim_channel`; the Meta/Google **ad platform** is now the `ad_platform` PostgreSQL enum rather than a `dim_ad_platform` table; `dim_date` is dropped in favour of native `DATE`/`TIMESTAMP` columns with indexes.
-- System tables renamed: `etl_runs` (was `etl_run_log`), `api_sync_logs` (new, per-call detail), `report_history` (was `report_generation_log`); `source_sync_state` deferred.
+- System tables renamed: `etl_runs` (was `etl_run_log`), `api_sync_logs` (new, per-call detail), `report_history` (was `report_generation_log`); `source_sync_state` built in M5B (see the v1.3 addendum above).
 
 **Deferred (added in later milestones, no schema redesign required):** raw meta/google ad_sets · ads · `*_insights_period`; `raw_shopify_product_variants`; `raw_shopifyql_aggregates`; analytics line-item / refund / cohort grain tables; `order_status_rules`; `cogs_reference`; `dim_date`.
 

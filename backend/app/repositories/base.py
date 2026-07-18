@@ -12,11 +12,12 @@ whole ingestion batch succeeds or fails atomically.
 from __future__ import annotations
 
 from collections.abc import Iterator, Mapping, Sequence
-from typing import Any, Generic, TypeVar, cast
+from typing import Any, Generic, TypeVar
 
 from sqlalchemy import (
-    CursorResult,
+    Result,
     func,
+    literal_column,
     select,
 )
 from sqlalchemy import (
@@ -210,14 +211,25 @@ class BaseRepository(Generic[ModelT]):
         *,
         batch_size: int = DEFAULT_BATCH_SIZE,
     ) -> int:
-        """INSERT ... ON CONFLICT many rows; returns the total affected row count."""
+        """INSERT ... ON CONFLICT many rows; returns the total affected row count.
+
+        The count comes from ``RETURNING``, not ``cursor.rowcount``. SQLAlchemy only populates
+        ``rowcount`` for UPDATE/DELETE — for an INSERT that returns no rows it releases the cursor and
+        ``rowcount`` is ``-1``, so this silently returned ``-1`` per batch until it was fixed.
+
+        PostgreSQL returns one row per row actually written, which is both correct and more
+        informative than a rowcount: under ``DO NOTHING`` a skipped conflict writes nothing and so is
+        not counted. ``RETURNING 1`` is used rather than the primary key, because this method must keep
+        working for any mapped model — including one with a composite key and no single id column.
+        """
         materialized = [dict(r) for r in rows]
         if not materialized:
             return 0
         affected = 0
         for batch in _chunk(materialized, batch_size):
-            result = self.session.execute(build_upsert_statement(self.model, batch, spec))
-            affected += cast("CursorResult[Any]", result).rowcount
+            statement = build_upsert_statement(self.model, batch, spec)
+            result: Result[Any] = self.session.execute(statement.returning(literal_column("1")))
+            affected += len(result.fetchall())
         return affected
 
     # ----------------------------------------------------------------- helpers

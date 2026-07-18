@@ -94,3 +94,55 @@ class DryRunner:
         except json.JSONDecodeError as exc:
             raise InvalidResponseError(f"Invalid mock JSON in {filename}: {exc}") from exc
         return data, len(raw)
+
+def main() -> int:
+    from app.integrations.shopify.health import check_health
+
+    try:
+        config = ShopifyConfig()
+        runner = DryRunner(config)
+        result = runner.run()
+
+        # Check health for the dry run (mocked or just validating config)
+        health = check_health(config)
+        result.health = health
+
+        print("====================================")
+        print("SHOPIFY DRY RUN")
+        print("====================================")
+        print("Configuration")
+        print(f"Dry Run Enabled      {'Yes' if config.dry_run else 'No'}")
+        print(f"Authentication       {'Configured' if health.authentication_configured else 'Not configured'}")
+        print("Store                " + config.store)
+        print("API Version          " + config.api_version)
+        print("------------------------------------")
+
+        resources = ["orders", "products", "customers", "refunds", "transactions"]
+        for res in resources:
+            count = result.records_by_resource.get(res, 0)
+            print(f"{res.capitalize():<20} {count}")
+
+        print("------------------------------------")
+        print("Metrics")
+        metrics = result.metrics
+        print(f"Records              {result.total_records()}")
+        print(f"Pages                {metrics.pages}")
+        duration = metrics.duration_seconds if metrics.duration_seconds is not None else 0.0
+        print(f"Duration             {duration:.3f}s")
+        print(f"Bytes                {metrics.bytes_downloaded}")
+        print(f"Errors               {metrics.errors}")
+        print(f"Retries              {metrics.retries}")
+        print("------------------------------------")
+        print("Connector Health")
+        print(f"Warnings             {len(health.warnings)}")
+        print(f"Status               {health.status.value}")
+        print("====================================")
+
+        return 0 if health.status.value == "healthy" else 1
+    except Exception as e:
+        print(f"Dry run failed: {e}")
+        return 1
+
+if __name__ == "__main__":
+    import sys
+    sys.exit(main())

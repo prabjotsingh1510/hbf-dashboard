@@ -4,12 +4,13 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "dabble-analytics-backend"
-version = "0.1.0"
-description = "Internal analytics & executive reporting backend for Dabble (backend foundation)."
+# Keep in step with app/__init__.py::__version__ (surfaced by / and /health) and the release tag.
+version = "0.5.0"
+description = "Internal analytics & executive reporting backend for Dabble."
 requires-python = ">=3.12"
 license = { text = "Proprietary" }
 
-# Runtime dependencies (Milestone 2 tech stack).
+# Runtime dependencies.
 dependencies = [
     "fastapi>=0.115",
     "uvicorn[standard]>=0.30",
@@ -63,3 +64,8 @@ ignore_missing_imports = true
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
+markers = [
+    # Tests that talk to a real external API. They skip unless explicitly opted in (see the module
+    # docstring in tests/ingestion/shopify/test_catalog_live.py); deselect with: -m "not live".
+    "live: requires real credentials and network access (opt-in via SHOPIFY_LIVE_TEST=1)",
+]

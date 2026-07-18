@@ -48,7 +48,17 @@ class ShopifyEndpoints:
 
     @property
     def inventory_levels(self) -> str:
+        """Stock per item per location.
+
+        Shopify rejects this endpoint unless the request filters by ``location_ids`` or
+        ``inventory_item_ids`` (max 50 each), so callers pair it with :attr:`locations`.
+        """
         return f"{self._prefix}/inventory_levels.json"
+
+    @property
+    def locations(self) -> str:
+        """Store locations — the ids ``inventory_levels`` must be filtered by."""
+        return f"{self._prefix}/locations.json"
 
     @property
     def collections(self) -> str:

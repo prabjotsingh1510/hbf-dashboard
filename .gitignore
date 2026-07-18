@@ -29,7 +29,14 @@ logs/*.zip
 .mypy_cache/
 .ruff_cache/
 .coverage
+coverage.xml
 htmlcov/
+
+# Throwaway local databases. Tests use in-memory SQLite by default and PostgreSQL via
+# TEST_DATABASE_URL, so a database *file* here is always a local artefact, never a deliverable.
+*.db
+*.sqlite
+*.sqlite3
 
 # Node / frontend (future milestones)
 node_modules/

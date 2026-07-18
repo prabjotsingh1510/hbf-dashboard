@@ -241,3 +241,63 @@ for API consumers.
 
 **Consequence.** Secrets never live in code or the repo; `.env` is git-ignored (only `.env.example` is
 tracked).
+
+## ADR-021 — Streaming connectors extend the ingestion framework; they never modify it
+
+**Decision.** `BaseIngestionJob` stays frozen. Shopify streams through `ShopifyStreamingJob`, an
+additive subclass (`BaseIngestionJob` → `ShopifyStreamingJob` → `ShopifyOrdersJob`) that overrides
+`execute` to process one page at a time. Its resume state lives in `system.source_sync_state`, the
+table `ARCHITECTURE.md §3.4` reserved and ADR-018 deferred — now built rather than improvised.
+
+**Why.** The base job materializes the whole `fetch()` iterator and wraps one transaction around the
+entire persist. That is right for batch sources (a CSV upload, a day of Meta insights) and wrong for
+Shopify, where a backfill is an unbounded cursor-paginated stream: the result set need not fit in
+memory, and a failure on the last page would roll back every page before it. Changing the base to
+suit Shopify would impose streaming's complexity on connectors that don't need it; subclassing keeps
+both shapes first-class.
+
+Durable checkpoints need a durable home. The alternatives considered were storing the cursor in
+`etl_runs.error_message` or `api_sync_logs.message` — both put structured state in free-text
+operational columns that must be parsed back out, and the former only records on failure.
+`source_sync_state` was designed for exactly this ("last successful cursor/timestamp"), so building
+it is completing the architecture, not extending it.
+
+**Consequence.** Per-page transactions replace the base's single transaction, so an interrupted sync
+keeps its committed pages and resumes from the stored cursor instead of restarting. The checkpoint is
+written **inside the page's own transaction**, so the resume point can never point past data that was
+actually committed. Resume replays the interrupted page, which is safe precisely because the raw layer
+is UPSERT-by-external-id (ADR-003).
+
+Two constraints this places on future streaming jobs: `fetch`/`persist` raise `NotImplementedError`
+(the materialize-everything contract is what the class replaces — implement `process_page` instead),
+and the job must own its session, because `TransactionManager.begin()` silently degrades to a
+SAVEPOINT when a transaction is already open, which would quietly make per-page commits non-durable.
+Meta and Google keep using `BaseIngestionJob` directly; `CheckpointStore` is deliberately
+connector-agnostic (`(source, entity)` only) so they can adopt checkpointing without inheriting
+anything Shopify-specific.
+
+## ADR-022 — Mutable source state is captured as a dated snapshot, not a stream
+
+**Decision.** Sources that report only their *current* state — inventory first, campaign state later —
+are ingested as one row per entity per **day**, with the date stamped by the ingesting job rather than
+read from the payload. For Shopify inventory the business key is
+`(inventory_item_id, location_id, snapshot_date)`. Re-running on the same day UPSERTs that day's
+reading; a new day accumulates a new row. Such jobs deliberately do **not** advance a watermark.
+
+**Why.** Shopify's inventory API answers "how much is there now" and keeps no history, so a stream of
+changes cannot be reconstructed after the fact — if we don't capture it, it is gone (this is the
+"raw state that is otherwise unrecoverable" that `ARCHITECTURE.md §0.1` reserved `snapshots/` for). The
+date has to come from us because the source does not supply one. And a watermark would actively break
+it: filtering by `updated_at` would return only items that happened to change, leaving the day's
+picture full of holes, when the whole point is a complete daily reading.
+
+**Consequence.** Snapshot jobs read everything every run, which is a deliberate cost — inventory is
+small, and a partial snapshot is worse than none. Re-running a day is safe and idempotent (ADR-003's
+UPSERT-by-key still holds; the date is simply part of the key). The date is resolved **once per run**,
+so a job's pages cannot straddle midnight; `ShopifyConnectorConfig.inventory_snapshot_date` pins it
+explicitly for backfills and tests. A run *interrupted* before midnight and resumed after it will
+still stamp a new date for the remaining pages — accepted rather than solved, because fixing it would
+need a schema change to carry the date on the checkpoint.
+
+Amazon and Blinkit inventory follow this same shape when they are onboarded; nothing about it is
+Shopify-specific except the key columns.

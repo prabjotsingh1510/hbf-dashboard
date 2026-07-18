@@ -17,7 +17,16 @@ design behind it all is [`ARCHITECTURE.md`](ARCHITECTURE.md); the "why" behind k
 | Foundation | 2. Backend foundation | ✅ |
 | Foundation | 3. Database layer | ✅ |
 | Foundation | 4. Data access & ingestion framework | ✅ |
-| Ingestion | 5. External service layer — **Shopify** connector | ⬜ next |
+| Foundation | 5. Integration SDK | ✅ |
+| Ingestion | 5A. Shopify infrastructure (config → dry run) | ✅ |
+| Ingestion | 5A.5. Shopify verification (CLIs, live-setup, checklist) | ✅ |
+| Ingestion | 5B. Shopify **orders** streaming pipeline | ✅ |
+| Ingestion | 5.1. Release stabilization (`v0.5.0`) | ✅ |
+| Ingestion | 5C. Shopify **product catalog** (products · collections · inventory) | ✅ |
+| Ingestion | 5D. Shopify **completion** — customers · refunds · transactions · connector · sync CLI | ✅ |
+| Ingestion | 5E. Scheduling + admin sync-status surface | ⬜ |
+| Analytics | 6A. Business logic foundation — KPI engine architecture | ✅ |
+| Analytics | 6B. First real calculators (revenue · orders · refunds · AOV · customers) | ⬜ next |
 | Ingestion | 6. **Meta Ads** connector | ⬜ |
 | Ingestion | 7. **Google Ads** connector | ⬜ |
 | Ingestion | (future) Amazon · Blinkit · FirstCry connectors; Shopflo/BIK uploaders | ⬜ |
@@ -50,17 +59,57 @@ Reusable, connector-agnostic layer: DTOs (Pydantic v2), `BaseMapper`, `BaseRepos
 abstractions (`BaseConnector`, `BaseIngestionJob`, `SyncStatistics`/`SyncResult`/`SyncSummary`,
 `SyncHistoryRecorder`). Docs: `DATA_ACCESS_LAYER.md`, `CONNECTOR_GUIDE.md`.
 
+### 5. Integration SDK ✅
+Reusable HTTP client shared by every connector: auth, retry with backoff + jitter, rate limiting,
+pagination strategies, request metrics. Doc: `INTEGRATION_SDK.md`.
+
+### 5A. Shopify infrastructure ✅
+Config, auth, REST client, endpoint registry, cursor paginator, retry policy, response validator,
+metrics, health, and a dry run over bundled mock payloads — no credentials, no live requests.
+67 tests. Doc: `SHOPIFY_INFRASTRUCTURE.md`.
+
+### 5A.5. Shopify verification ✅
+Verification + dry-run CLIs, `SHOPIFY_LIVE_SETUP.md` (credentials/`.env`), and `SHOPIFY_CHECKLIST.md`
+(pre-flight gate before the first live sync).
+
+### 5B. Shopify orders streaming pipeline ✅
+`ShopifyStreamingJob` — an additive extension of the frozen `BaseIngestionJob` (ADR-021) providing
+streaming execution, per-page transactions, durable checkpoints in `system.source_sync_state`, resume,
+and metrics aggregation — plus `ShopifyOrdersJob`, which fans one order payload into five raw tables.
+28 tests (PostgreSQL-gated). **First data to reach the raw layer.**
+
+### 5.1. Release stabilization — `v0.5.0` ✅
+Lint/type/test/migration gate green, documentation reconciled against reality, release notes and
+project snapshot under `docs/releases/`. No new functionality. Fixed two latent defects found by
+running the real code against a live database: `bulk_upsert` returning `-1` (see ADR-021 notes and
+`docs/releases/v0.5.0.md`) and the app reporting version `0.1.0`.
+
+### 5D. Shopify completion ✅
+`ShopifyCustomersJob` (authoritative — fills in the stubs orders leave), plus `ShopifyRefundsJob` and
+`ShopifyTransactionsJob` built on **`ShopifyPerOrderJob`**, a further extension of `ShopifyStreamingJob`
+for the entities Shopify only serves at `/orders/{id}/…`. `ShopifyConnector` runs all seven jobs in
+dependency order (orders first — refunds/transactions carry NOT NULL FKs to it), and
+`scripts/shopify_sync.py` provides health / dry-run / limited / historical / resume. No schema change.
+
+### 5C. Shopify product catalog ✅
+`ShopifyProductsJob`, `ShopifyCollectionsJob`, and `ShopifyInventoryJob` — each a `ShopifyStreamingJob`
+(ADR-021), inheriting per-page transactions, checkpoints, resume, retry, and metrics rather than
+reimplementing them. Into `raw_shopify_products` / `raw_shopify_collections` /
+`raw_shopify_inventory_levels`. Inventory is a dated snapshot (ADR-022) and resolves store locations
+first, because Shopify will not serve `inventory_levels` without a location filter. No schema change.
+
 ---
 
 ## Remaining
 
-### 5. External service layer — Shopify connector ⬜ (next)
-The first real connector and the template for the rest. Following `CONNECTOR_GUIDE.md`:
-- Shopify HTTP client (Admin API + ShopifyQL): auth, pagination, rate limits, retries.
-- Finalized Shopify DTOs; mappers to the `raw_shopify_*` models; typed repositories.
-- Ingestion jobs (orders, line items, products, customers, refunds, transactions, inventory,
-  collections) that **INSERT/UPSERT into the raw layer only**, with automatic sync history.
-- **Scope:** raw ingestion only — no cleaning, no KPIs. Revenue source of truth starts here.
+### 5E. Scheduling + admin sync-status surface ⬜ (next)
+Shopify ingestion is complete and driven by `scripts/shopify_sync.py`. What remains is operational:
+- Register the connector on the `core/scheduler.py` seam so syncs run unattended.
+- Expose `GET /api/v1/sync/status` from `system.etl_runs` / `system.source_sync_state` (admin).
+- **Smart collections** — 5C/5D ingest `custom_collections`; `collection_type` already distinguishes
+  the two, so this is a sibling `ShopifyStreamingJob` over `smart_collections.json`.
+- `ShopifyOrchestrator.run_full` / `run_incremental` / `resume` remain reserved: `ShopifyConnector`
+  plus the CLI now cover those paths, so the orchestrator is either wired to them or retired.
 
 ### 6. Meta Ads connector ⬜
 Meta campaigns + daily insights into `raw_meta_*`. Spend/clicks/impressions and the `actions[]` array
@@ -73,12 +122,23 @@ Google campaigns + daily insights into `raw_google_*`, mirroring the Meta shape.
 Amazon SP-API, Blinkit, FirstCry connectors (new revenue-bearing channels via `dim`/`ref` extension,
 no schema redesign); manual Shopflo/BIK export uploaders. The placeholder raw tables already exist.
 
+### 6A. Business logic foundation ✅
+The KPI engine's architecture, with no formulas in it: `BusinessContext` (immutable, data passed in),
+`BaseCalculator`, `CalculatorRegistry` (identity + dependency graph + cycle detection),
+`BusinessLogicEngine` (derived execution order, per-run cache, failure isolation, metrics), plus the
+shared money/date/ratio/growth primitives that make `ARCHITECTURE.md §5`'s additive-vs-ratio rule hard
+to break. Doc: `BUSINESS_LOGIC_ARCHITECTURE.md`. No ingestion, database, or schema changes.
+
+### 6B. First real calculators ⬜ (next)
+Revenue · orders · refunds · AOV · customers, written against the 6A framework — the first KPIs to
+land in the (currently empty) `app/business_logic/calculators/` packages.
+
 ### 8. Business logic — transforms + KPI engine ⬜
 - **Transforms:** clean raw → `analytics` facts (cancelled/refunded/fraud/voided classification,
-  currency/unit normalization, cross-platform id mapping).
-- **KPI engine:** the single source of truth for every KPI (revenue, orders, AOV, ROAS, **blended
-  ROAS**, customers, marketing, products…), **computed on demand, never stored**. Fills in
-  `kpi_definitions.md`.
+  currency/unit normalization, cross-platform id mapping). **Still outstanding** — the KPI engine reads
+  `analytics` facts, and nothing populates them yet.
+- **KPI engine:** architecture done in 6A; formulas land in 6B and after. **Computed on demand, never
+  stored.** Fills in `kpi_definitions.md`.
 
 ### 9. Dashboard APIs ⬜
 Thin, versioned `/api/v1/*` REST endpoints that call the business-logic layer and serialize the

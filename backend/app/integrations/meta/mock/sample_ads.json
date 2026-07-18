@@ -1,0 +1,7 @@
+{
+  "data": [
+    {"id": "23851239999001", "adset_id": "23851230000001", "campaign_id": "23851234567890", "name": "Broad - video A", "status": "ACTIVE", "created_time": "2026-01-05T09:10:00+0000"},
+    {"id": "23851239999002", "adset_id": "23851230000002", "campaign_id": "23851234567891", "name": "RTG - carousel B", "status": "PAUSED", "created_time": "2026-01-06T09:10:00+0000"}
+  ],
+  "paging": {"cursors": {"before": "MAZDZD", "after": "MjAZD"}}
+}
